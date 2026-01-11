@@ -1,0 +1,15 @@
+Flask>=2.0
+pymongo>=4.0
+dnspython>=2.0
+python-dotenv>=1.0
+scikit-learn>=1.2
+xgboost>=1.7
+numpy>=1.24
+pandas>=1.5
+matplotlib>=3.6
+scipy>=1.9
+sentence-transformers>=2.2
+# Requirements for sentence-transformers model backend
+torch>=1.13.0
+transformers>=4.30.0
+sentencepiece>=0.1.99

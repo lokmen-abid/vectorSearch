@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Movie Title Search</title>
+    <style>
+        html, body { height: 100%; margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f7f7f7; }
+        .container { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+        .card { width: min(920px, 94%); background: #fff; padding: 24px; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,0.08); text-align: center; }
+        h1 { margin: 0 0 12px; font-size: 1.6rem; }
+        label { display: block; margin: 12px 0 6px; font-weight: 600; text-align: left; }
+        .form-row { display: flex; gap: 8px; position: relative; }
+        input[type="text"], textarea { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+        textarea { min-height: 90px; resize: vertical; }
+        button { padding: 10px 14px; border: none; background: #007bff; color: #fff; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #0069d9; }
+        .btn-danger { background: #dc3545; }
+        .btn-secondary { background: #6c757d; }
+        .btn-group { display: flex; gap: 8px; margin-top: 8px; }
+        .plot-title { display: block; margin-top: 18px; text-align: left; font-weight: 600; }
+        .plot-box { margin-top: 8px; min-height: 140px; border: 1px solid #e0e0e0; padding: 12px; border-radius: 6px; background: #fafafa; text-align: left; overflow: auto; white-space: pre-wrap; }
+        /* suggestions */
+        .suggestions { position: absolute; top: 46px; left: 0; right: 0; background: #fff; border: 1px solid #ddd; border-radius: 6px; max-height: 240px; overflow: auto; z-index: 20; box-shadow: 0 6px 18px rgba(0,0,0,0.08); }
+        .suggestions ul { list-style: none; margin: 0; padding: 6px 0; }
+        .suggestions li { padding: 8px 12px; cursor: pointer; text-align: left; }
+        .suggestions li:hover, .suggestions li.active { background: #f0f8ff; }
+        .status { text-align: left; font-size: 0.95rem; color: #2d6a4f; margin-bottom: 8px; }
+        .status.error { color: #b00020; }
+        .details { margin-top: 12px; text-align: left; }
+        .details .field { margin: 6px 0; }
+        .placeholder-note { font-size: 0.95rem; color: #555; margin-bottom: 10px; text-align: left; }
+        /* CRUD area */
+        .crud { margin-top: 18px; border-top: 1px solid #efefef; padding-top: 12px; text-align: left; }
+        .crud .row { display:flex; gap:8px; margin-bottom:8px; }
+        .small { width: 180px; }
+        /* actions for displayed movie */
+        .movie-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:10px; }
+        .hidden { display:none; }
+        /* modal */
+        .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: center; justify-content: center; z-index: 100; }
+        .modal { background: #fff; width: min(760px, 94%); max-height: 80vh; overflow: auto; border-radius: 8px; padding: 18px; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+        .modal h3 { margin-top: 0; }
+        .modal .field-row { display:flex; gap:8px; margin-bottom:8px; }
+        .modal .field-row label { width:140px; font-weight:600; }
+        .modal textarea { width:100%; min-height:160px; }
+        .modal .modal-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="card">
+        <h1>Movie Title Search</h1>
+
+        <div id="status" class="status">Vérification de la connexion…</div>
+
+        <label for="q">search movie title</label>
+        <form id="searchForm" autocomplete="off">
+            <div class="form-row">
+                <input id="q" name="q" type="text" placeholder="Entrez le titre du film..." autocomplete="off" />
+                <button id="searchBtn" type="submit">Search</button>
+                <div id="suggestions" class="suggestions" style="display:none;"></div>
+            </div>
+        </form>
+
+        <!-- Nouveau: recherche vectorielle -->
+        <label for="vq">rechercher par vecteur</label>
+        <form id="vectorForm" autocomplete="off">
+            <div class="form-row">
+                <input id="vq" name="vq" type="text" placeholder="Décrivez le film (ex : drame familial, père et fils)..." autocomplete="off" />
+                <button id="vectorBtn" type="submit">Vector Search</button>
+            </div>
+        </form>
+
+        <!-- Bouton Statistique: toujours visible pour analyses globales de la base -->
+        <!-- (placé après le formulaire vectoriel ci-dessous) -->
+        <div style="margin-top:8px; text-align:right;">
+            <button id="btn_stats" class="btn-secondary">Statistique</button>
+        </div>
+
+        <div class="placeholder-note">Les données seront affichées ci-dessous. Choisissez un titre dans la liste ou appuyez Entrée.</div>
+
+        <label class="plot-title">Plot / Informations</label>
+        <div id="plot" class="plot-box">Le résumé du film apparaîtra ici après la recherche.</div>
+
+        <!-- Actions liées au film affiché -->
+        <div id="movieActions" class="movie-actions hidden">
+            <button id="btn_create_from_display">Créer nouveau</button>
+            <button id="btn_details" class="btn-secondary">Détails</button>
+        </div>
+
+    </div>
+</div>
+
+<!-- Modal pour afficher tous les attributs + Update/Delete/Créer -->
+<div id="modalBackdrop" class="modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true">
+        <h3 id="modalTitle">Détails du film</h3>
+        <div id="modalContent"></div>
+
+        <!-- Formulaire de création / édition simplifié -->
+        <form id="modalForm" style="display:none; margin-top:8px; text-align:left;">
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+                <div><label>show_id</label><input id="f_show_id" type="text"/></div>
+                <div><label>type</label><input id="f_type" type="text"/></div>
+                <div><label>title</label><input id="f_title" type="text" required/></div>
+                <div><label>director</label><input id="f_director" type="text"/></div>
+                <div><label>country</label><input id="f_country" type="text"/></div>
+                <div><label>date_added</label><input id="f_date_added" type="date"/></div>
+                <div><label>release_year</label><input id="f_release_year" type="number"/></div>
+                <div><label>rating</label><input id="f_rating" type="text"/></div>
+                <div><label>duration</label><input id="f_duration" type="text"/></div>
+                <div><label>listed_in</label><input id="f_listed_in" type="text"/></div>
+            </div>
+            <div style="margin-top:8px;"><label>description</label><textarea id="f_description" rows="4" style="width:100%;"></textarea></div>
+        </form>
+
+        <label id="modalJsonLabel" style="margin-top:8px; display:block;">Modifier JSON (optionnel pour Update)</label>
+        <textarea id="modalJson" style="display:block; width:100%; min-height:120px;"></textarea>
+
+        <div class="modal-actions">
+            <button id="modalCreate">Créer</button>
+            <button id="modalUpdate" class="btn-secondary">Mettre à jour</button>
+            <button id="modalDelete" class="btn-danger">Supprimer</button>
+            <button id="modalClose">Fermer</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal pour afficher les visualisations ML -->
+<div id="mlModalBackdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal" role="dialog" aria-modal="true">
+        <h3>Visualisations ML</h3>
+        <div id="mlModalContent" style="text-align:left;">
+            <div id="mlLoading">Chargement des visualisations…</div>
+            <div id="mlPlots" style="display:flex; flex-direction:column; gap:12px; margin-top:8px;"></div>
+        </div>
+        <div class="modal-actions">
+            <button id="mlClose">Fermer</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal pour afficher les statistiques EDF/CDF -->
+<div id="statsModalBackdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal" role="dialog" aria-modal="true">
+        <h3>Statistiques (EDF / CDF)</h3>
+        <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+            <label style="width:110px; font-weight:600;">Champ (field)</label>
+            <input id="statsField" type="text" placeholder="ex: release_year" style="flex:1; padding:8px; border:1px solid #ccc; border-radius:4px;" />
+            <select id="statsDist" style="margin-left:8px;">
+                <option value="normal">Normal (par défaut)</option>
+                <option value="expon">Exponentielle</option>
+            </select>
+        </div>
+        <div id="statsContent" style="min-height:260px; text-align:center;">
+            <div id="statsLoading">Entrez un champ puis cliquez sur Afficher.</div>
+            <img id="statsImg" src="" alt="EDF plot" style="max-width:100%; display:none; border-radius:6px;" />
+            <div id="statsError" style="color:#b00020; display:none; margin-top:8px;"></div>
+        </div>
+        <div class="modal-actions">
+            <button id="statsShow">Afficher</button>
+            <button id="statsClose" class="btn-secondary">Fermer</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Utilitaires
+    const qInput = document.getElementById('q');
+    const suggestionsEl = document.getElementById('suggestions');
+    const statusEl = document.getElementById('status');
+    const plotEl = document.getElementById('plot');
+    const movieActions = document.getElementById('movieActions');
+    const btnCreateFromDisplay = document.getElementById('btn_create_from_display');
+    const btnDetails = document.getElementById('btn_details');
+
+    // Elements vectoriels
+    const vqInput = document.getElementById('vq');
+
+    const modalBackdrop = document.getElementById('modalBackdrop');
+    const modalContent = document.getElementById('modalContent');
+    const modalJson = document.getElementById('modalJson');
+    const modalCreate = document.getElementById('modalCreate');
+    const modalUpdate = document.getElementById('modalUpdate');
+    const modalDelete = document.getElementById('modalDelete');
+    const modalClose = document.getElementById('modalClose');
+    const modalForm = document.getElementById('modalForm');
+    const modalJsonLabel = document.getElementById('modalJsonLabel');
+
+    // bouton pour afficher les visualisations ML
+    const mlModalBackdrop = document.getElementById('mlModalBackdrop');
+    const mlModalContent = document.getElementById('mlModalContent');
+    const mlPlots = document.getElementById('mlPlots');
+    const mlLoading = document.getElementById('mlLoading');
+    const mlClose = document.getElementById('mlClose');
+
+    // --- Nouveaux éléments pour les statistiques EDF/CDF ---
+    const btnStats = document.getElementById('btn_stats');
+    const statsModalBackdrop = document.getElementById('statsModalBackdrop');
+    const statsField = document.getElementById('statsField');
+    const statsDist = document.getElementById('statsDist');
+    const statsShow = document.getElementById('statsShow');
+    const statsClose = document.getElementById('statsClose');
+    const statsImg = document.getElementById('statsImg');
+    const statsLoading = document.getElementById('statsLoading');
+    const statsError = document.getElementById('statsError');
+
+    let suggestions = [];
+    let activeIndex = -1;
+    let debounceTimer = null;
+    let currentDisplayedMovie = null; // objet du film actuellement affiché
+    let modalMode = 'details'; // 'details' or 'create'
+
+    async function apiFetch(path, opts) {
+        try {
+            const res = await fetch(path, opts);
+            // essayer de parser JSON, sinon renvoyer message d'erreur
+            try {
+                const json = await res.json();
+                return json;
+            } catch (e) {
+                return { ok: false, error: 'Réponse non-JSON du serveur (' + res.status + ')' };
+            }
+        } catch (e) {
+            return { ok: false, error: 'Erreur réseau: ' + e.message };
+        }
+    }
+
+    function showStatus(text, isError=false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle('error', isError);
+    }
+
+    // Init: check health
+    async function init() {
+        try {
+            const h = await apiFetch('/api/health');
+            if (h.connected) {
+                showStatus('Les données ont été chargées avec succès. Commencez à taper pour rechercher !');
+            } else {
+                showStatus('Connexion à la base non établie.', true);
+            }
+        } catch (e) {
+            showStatus('Erreur lors de la vérification de la connexion.', true);
+        }
+    }
+
+    function renderSuggestions(list) {
+        suggestions = list || [];
+        activeIndex = -1;
+        if (!suggestions.length) {
+            suggestionsEl.style.display = 'none';
+            suggestionsEl.innerHTML = '';
+            return;
+        }
+        let html = '<ul>' + suggestions.map((s, i) => `<li data-index="${i}">${escapeHtml(s)}</li>`).join('') + '</ul>';
+        suggestionsEl.innerHTML = html;
+        suggestionsEl.style.display = 'block';
+        suggestionsEl.querySelectorAll('li').forEach(li => {
+            li.addEventListener('click', () => {
+                const idx = parseInt(li.getAttribute('data-index'));
+                selectSuggestion(idx);
+            });
+        });
+    }
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"})[m]; });
+    }
+
+    function highlightActive() {
+        const items = suggestionsEl.querySelectorAll('li');
+        items.forEach(it => it.classList.remove('active'));
+        if (activeIndex >= 0 && items[activeIndex]) items[activeIndex].classList.add('active');
+    }
+
+    // --- Helpers ajoutés: formatage de date et gestion du modal/form ---
+    function formatDateToLong(dateStr) {
+        if (!dateStr) return null;
+        try {
+            const d = new Date(dateStr);
+            if (isNaN(d)) return null;
+            return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function setModalMode(mode) {
+        modalMode = mode;
+        if (mode === 'create') {
+            modalForm.style.display = 'block';
+            modalJson.style.display = 'none';
+            modalJsonLabel.style.display = 'none';
+            modalCreate.style.display = 'inline-block';
+            modalUpdate.style.display = 'none';
+            modalDelete.style.display = 'none';
+            document.getElementById('modalTitle').textContent = 'Créer un nouveau film';
+        } else {
+            modalForm.style.display = 'none';
+            modalJson.style.display = 'block';
+            modalJsonLabel.style.display = 'block';
+            modalCreate.style.display = 'none';
+            modalUpdate.style.display = 'inline-block';
+            modalDelete.style.display = 'inline-block';
+            document.getElementById('modalTitle').textContent = 'Détails du film';
+        }
+    }
+
+    function fillModalForm(movie) {
+        // fill inputs safely
+        try {
+            document.getElementById('f_show_id').value = movie.show_id || '';
+            document.getElementById('f_type').value = movie.type || '';
+            document.getElementById('f_title').value = movie.title || movie.Title || '';
+            document.getElementById('f_director').value = movie.director || '';
+            document.getElementById('f_country').value = movie.country || '';
+            // date_added -> convert to yyyy-mm-dd for date input if possible
+            if (movie.date_added) {
+                const dt = new Date(movie.date_added);
+                if (!isNaN(dt)) {
+                    const yyyy = dt.getFullYear();
+                    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+                    const dd = String(dt.getDate()).padStart(2, '0');
+                    document.getElementById('f_date_added').value = `${yyyy}-${mm}-${dd}`;
+                } else {
+                    document.getElementById('f_date_added').value = '';
+                }
+            } else {
+                document.getElementById('f_date_added').value = '';
+            }
+            document.getElementById('f_release_year').value = movie.release_year || '';
+            document.getElementById('f_rating').value = movie.rating || '';
+            document.getElementById('f_duration').value = movie.duration || '';
+            document.getElementById('f_listed_in').value = movie.listed_in || '';
+            document.getElementById('f_description').value = movie.description || movie.plot || '';
+        } catch (e) {
+            // si les éléments n'existent pas encore, ignorer
+            console.warn('fillModalForm error', e);
+        }
+    }
+
+    async function fetchAutocomplete(q) {
+        try {
+            const params = new URLSearchParams();
+            if (q !== undefined) params.set('q', q);
+            const res = await apiFetch('/api/autocomplete?' + params.toString());
+            if (res.ok) {
+                renderSuggestions(res.suggestions || []);
+            } else {
+                renderSuggestions([]);
+            }
+        } catch (e) {
+            console.error(e);
+            renderSuggestions([]);
+        }
+    }
+
+    async function fetchMovieByTitle(title) {
+        try {
+            plotEl.textContent = 'Chargement du film…';
+            const params = new URLSearchParams({ title });
+            const res = await apiFetch('/api/movie?' + params.toString());
+            if (!res.ok) {
+                plotEl.textContent = 'Erreur: ' + (res.error || 'Erreur serveur');
+                currentDisplayedMovie = null; movieActions.classList.add('hidden');
+                return;
+            }
+            if (!res.found) {
+                plotEl.textContent = 'Aucun film trouvé pour « ' + title + ' ».';
+                currentDisplayedMovie = null; movieActions.classList.add('hidden');
+                return;
+            }
+            currentDisplayedMovie = res.movie;
+            displayMovie(res.movie);
+            // activer les actions
+            movieActions.classList.remove('hidden');
+        } catch (e) {
+            plotEl.textContent = 'Erreur réseau: ' + e.message;
+            currentDisplayedMovie = null; movieActions.classList.add('hidden');
+        }
+    }
+
+    function displayMovie(movie) {
+        // movie is a flat object with keys; show at least 5 fields prioritized
+        const priority = ['title','Title','name','year','release_year','director','type','duration','rating','genre','actors','plot'];
+        const shown = [];
+        for (const p of priority) {
+            if (movie[p] !== undefined && shown.length < 5) {
+                shown.push({k: p, v: movie[p]});
+            }
+        }
+        // fill with any other fields if less than 5
+        if (shown.length < 5) {
+            for (const k of Object.keys(movie)) {
+                if (shown.length >= 5) break;
+                if (!shown.find(s => s.k === k)) shown.push({k, v: movie[k]});
+            }
+        }
+        // render
+        let html = '';
+        if (movie.title || movie.Title || movie.name) {
+            const t = movie.title || movie.Title || movie.name;
+            html += '<h3>' + escapeHtml(t) + '</h3>';
+        }
+        html += '<div class="details">';
+        for (const f of shown) {
+            html += `<div class="field"><strong>${escapeHtml(f.k)}:</strong> ${escapeHtml(String(f.v))}</div>`;
+        }
+        html += '</div>';
+        plotEl.innerHTML = html;
+    }
+
+    function selectSuggestion(idx) {
+        if (idx < 0 || idx >= suggestions.length) return;
+        const title = suggestions[idx];
+        qInput.value = title;
+        renderSuggestions([]);
+        fetchMovieByTitle(title);
+    }
+
+    // events
+    qInput.addEventListener('keydown', function(e) {
+        // space when empty => load top10
+        if (e.key === ' ' && qInput.value.trim() === '') {
+            e.preventDefault();
+            fetchAutocomplete('');
+            return;
+        }
+        // handle arrows + enter for suggestions
+        if (suggestions.length) {
+            if (e.key === 'ArrowDown') {
+                activeIndex = (activeIndex + 1) % suggestions.length;
+                highlightActive();
+                e.preventDefault();
+                return;
+            } else if (e.key === 'ArrowUp') {
+                activeIndex = (activeIndex - 1 + suggestions.length) % suggestions.length;
+                highlightActive();
+                e.preventDefault();
+                return;
+            } else if (e.key === 'Enter') {
+                if (activeIndex >= 0) {
+                    selectSuggestion(activeIndex);
+                    e.preventDefault();
+                    return;
+                }
+                // else submit form
+            }
+        }
+    });
+
+    qInput.addEventListener('input', function(e) {
+        const v = qInput.value.trim();
+        // debounce
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+            if (v.length === 0) {
+                // do nothing until space or explicit request
+                renderSuggestions([]);
+                return;
+            }
+            fetchAutocomplete(v);
+        }, 220);
+    });
+
+    document.getElementById('searchForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const title = qInput.value.trim();
+        if (!title) {
+            // Au lieu d'afficher une erreur, afficher les 10 premiers titres (comportement demandé)
+            fetchAutocomplete('');
+            return;
+        }
+        fetchMovieByTitle(title);
+    });
+
+    // --- Nouveau: recherche vectorielle handlers ---
+    async function fetchVectorSearch(query, k=10) {
+        if (!query || !query.trim()) {
+            // backend exige q non vide
+            plotEl.innerHTML = '<em>Entrez une description pour la recherche vectorielle.</em>';
+            return;
+        }
+        plotEl.textContent = 'Recherche vectorielle en cours…';
+        try {
+            // client-side timeout using AbortController
+            const controller = new AbortController();
+            const timeoutMs = 60000; // 60s
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            const params = new URLSearchParams({ q: query, k: String(k) });
+            const res = await apiFetch('/api/vector_search?' + params.toString(), { signal: controller.signal });
+            clearTimeout(timer);
+             if (!res.ok) {
+                plotEl.innerHTML = '<span class="status error">Erreur recherche vectorielle: ' + escapeHtml(res.error || 'Erreur serveur') + '</span>';
+                 return;
+             }
+             const results = res.results || [];
+             // afficher seulement les titres (max k)
+             if (!results.length) {
+                // If Atlas reported an error, show it to the user for diagnosis
+                try {
+                    if (res && res.atlas_error) {
+                        plotEl.innerHTML = '<span class="status error">Erreur Atlas lors de la recherche vectorielle: ' + escapeHtml(String(res.atlas_error)) + '</span>';
+                        return;
+                    }
+                } catch (e) {
+                    // ignore
+                }
+                plotEl.innerHTML = 'Aucun film similaire trouvé pour « ' + escapeHtml(query) + ' ».';
+                 return;
+             }
+            // build list of titles clickable
+            const items = results.slice(0, k).map(r => {
+                const m = r.movie || {};
+                const t = m.title || m.Title || m.name || '(titre inconnu)';
+                return {title: t, score: r.score};
+            });
+            let html = '<h3>Résultats similaires</h3><ul>' + items.map(it => `<li style="padding:6px 0; cursor:pointer;" data-title="${escapeHtml(it.title)}">${escapeHtml(it.title)} <small style="color:#666;">(${Number(it.score).toFixed(3)})</small></li>`).join('') + '</ul>';
+            plotEl.innerHTML = html;
+            // add click handlers to each title to fetch full movie by title
+            plotEl.querySelectorAll('li[data-title]').forEach(li => {
+                li.addEventListener('click', () => {
+                    const title = li.getAttribute('data-title');
+                    qInput.value = title;
+                    fetchMovieByTitle(title);
+                });
+            });
+            // Afficher le nom du fichier sauvegardé si le backend a persisté les résultats
+            try {
+                if (res && res.saved_file) {
+                    const savedName = res.saved_file;
+                    const savedDiv = document.createElement('div');
+                    savedDiv.style.marginTop = '8px';
+                    savedDiv.style.fontSize = '0.95rem';
+                    savedDiv.innerHTML = 'Résultats sauvegardés: <a href="/ml_outputs/' + encodeURIComponent(savedName) + '" target="_blank">' + escapeHtml(savedName) + '</a>';
+                    plotEl.appendChild(savedDiv);
+                }
+            } catch (e) {
+                console.warn('Impossible d\'afficher le nom du fichier sauvegardé', e);
+            }
+            // add ML visualize button below results
+            const vizBtnId = 'btn_vector_ml_viz';
+            let existing = document.getElementById(vizBtnId);
+            if (existing) existing.remove();
+            const vizBtn = document.createElement('button');
+            vizBtn.id = vizBtnId;
+            vizBtn.textContent = 'Visualiser les 10 films (ML)';
+            vizBtn.style.marginTop = '8px';
+            vizBtn.className = 'btn-secondary';
+            plotEl.appendChild(vizBtn);
+            vizBtn.addEventListener('click', async () => {
+                // prepare full movie dicts to send to server
+                const moviesToSend = results.slice(0, k).map(r => r.movie || {});
+                // POST to /api/analyze_movies
+                const res = await apiFetch('/api/analyze_movies', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({movies: moviesToSend}) });
+                if (!res.ok) {
+                    alert('Erreur lors de l\'analyse ML: ' + (res.error || ''));
+                    return;
+                }
+                const ml_summary = res.ml_summary || {};
+                const plots = res.plots || {};
+                openMlModalWithPlots(ml_summary, plots);
+            });
+         } catch (e) {
+            const msg = (e && e.name === 'AbortError') ? 'Recherche vectorielle annulée (timeout).' : ('Erreur réseau: ' + (e && e.message));
+            plotEl.innerHTML = '<span class="status error">' + escapeHtml(msg) + '</span>';
+        }
+    }
+
+    document.getElementById('vectorForm').addEventListener('submit', function(e){
+        e.preventDefault();
+        const q = vqInput.value.trim();
+        fetchVectorSearch(q, 10);
+    });
+
+    // click outside to close suggestions
+    document.addEventListener('click', function(e) {
+        if (!suggestionsEl.contains(e.target) && e.target !== qInput) {
+            renderSuggestions([]);
+        }
+    });
+
+    // ---------- Nouveaux handlers liés à l'affichage ----------
+    // Ouvrir modal en mode création (vide)
+    btnCreateFromDisplay.addEventListener('click', function(){
+        setModalMode('create');
+        // clear form
+        fillModalForm({});
+        modalBackdrop.style.display = 'flex';
+    });
+
+    // quand on ouvre les détails, définir aussi le mode du modal et préremplir modalJson et le formulaire (formulaire caché)
+    btnDetails.addEventListener('click', function(){
+        if (!currentDisplayedMovie) return;
+        setModalMode('details');
+        modalJson.value = JSON.stringify(currentDisplayedMovie, null, 2);
+        // aussi préparer les valeurs du formulaire au cas où vous voudriez basculer pour modifier via le formulaire plus tard
+        fillModalForm(currentDisplayedMovie);
+        modalBackdrop.style.display = 'flex';
+    });
+
+    // Create handler (modal) utilisant les valeurs du formulaire
+    modalCreate.addEventListener('click', async function(e){
+        e.preventDefault();
+        const data = {};
+        data.show_id = document.getElementById('f_show_id').value.trim() || undefined;
+        data.type = document.getElementById('f_type').value.trim() || undefined;
+        data.title = document.getElementById('f_title').value.trim();
+        data.director = document.getElementById('f_director').value.trim() || undefined;
+        data.country = document.getElementById('f_country').value.trim() || undefined;
+        const dateInput = document.getElementById('f_date_added').value;
+        const formatted = formatDateToLong(dateInput);
+        if (formatted) data.date_added = formatted;
+        const ry = document.getElementById('f_release_year').value;
+        if (ry) data.release_year = parseInt(ry, 10);
+        data.rating = document.getElementById('f_rating').value.trim() || undefined;
+        data.duration = document.getElementById('f_duration').value.trim() || undefined;
+        data.listed_in = document.getElementById('f_listed_in').value.trim() || undefined;
+        data.description = document.getElementById('f_description').value.trim() || undefined;
+
+        // supprimer les clés indéfinies
+        Object.keys(data).forEach(k => data[k] === undefined && delete data[k]);
+
+        if (!data.title) { alert('Le champ title est requis.'); return; }
+
+        try {
+            const res = await apiFetch('/api/movie', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+            if (!res.ok) { alert('Erreur création: ' + (res.error || '')); return; }
+            if (res.movie) {
+                currentDisplayedMovie = res.movie;
+                displayMovie(res.movie);
+                // préremplir json pour la vue détails
+                modalJson.value = JSON.stringify(res.movie, null, 2);
+            }
+            modalBackdrop.style.display = 'none';
+            alert('Création réussie.');
+        } catch (e) { alert('Erreur réseau: ' + e.message); }
+    });
+
+    // Close modal
+    modalClose.addEventListener('click', function(){
+        modalBackdrop.style.display = 'none';
+    });
+
+    // Update handler (modal) - uses modalJson in details mode
+    modalUpdate.addEventListener('click', async function(){
+        if (modalMode !== 'details') return;
+        const raw = modalJson.value.trim();
+        if (!raw) { alert('JSON requis pour la mise à jour.'); return; }
+        let updates;
+        try { updates = JSON.parse(raw); } catch (e) { alert('JSON invalide: ' + e.message); return; }
+        const id = updates._id || (currentDisplayedMovie && currentDisplayedMovie._id);
+        if (!id) { alert('Impossible de déterminer l\'identifiant (_id) pour la mise à jour.'); return; }
+        if (updates._id) delete updates._id;
+        try {
+            const res = await apiFetch('/api/movie/' + encodeURIComponent(id), { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(updates) });
+            if (!res.ok) { alert('Erreur: ' + (res.error || '')); return; }
+            if (!res.found) { alert('Document non trouvé.'); return; }
+            modalBackdrop.style.display = 'none';
+            currentDisplayedMovie = res.movie;
+            displayMovie(res.movie);
+            alert('Mise à jour réussie.');
+        } catch (e) { alert('Erreur réseau: ' + e.message); }
+    });
+
+    // Delete handler (modal) - uses modalJson or currentDisplayedMovie
+    modalDelete.addEventListener('click', async function(){
+        if (modalMode !== 'details') return;
+        const raw = modalJson.value.trim();
+        let obj = null;
+        try { obj = raw ? JSON.parse(raw) : null; } catch(e) { alert('JSON invalide: ' + e.message); return; }
+        const id = (obj && obj._id) || (currentDisplayedMovie && currentDisplayedMovie._id);
+        if (!id) { alert('Impossible de déterminer l\'identifiant (_id) pour la suppression.'); return; }
+        if (!confirm('Confirmer suppression _id=' + id + ' ?')) return;
+        try {
+            const res = await apiFetch('/api/movie/' + encodeURIComponent(id), { method: 'DELETE' });
+            if (!res.ok) { alert('Erreur: ' + (res.error || '')); return; }
+            if (!res.found) { alert('Document non trouvé.'); return; }
+            modalBackdrop.style.display = 'none';
+            currentDisplayedMovie = null; movieActions.classList.add('hidden');
+            plotEl.textContent = 'Document supprimé.';
+            alert('Suppression réussie.');
+        } catch (e) { alert('Erreur réseau: ' + e.message); }
+    });
+
+    // helper to open ml modal with provided ml_summary and plots mapping
+    function openMlModalWithPlots(ml_summary, plots) {
+        mlModalBackdrop.style.display = 'flex';
+        mlPlots.innerHTML = '';
+        mlLoading.style.display = 'none';
+        const ml = ml_summary || {};
+        const plotsMap = plots || {};
+        const summaryDiv = document.createElement('div');
+        summaryDiv.style.padding = '6px';
+        // summary can be under ml.summary (structured) or fallback to ml
+        const s = ml.summary || ml;
+        let sumHtml = '<strong>Résumé:</strong><div style="font-size:0.95rem;color:#333;">';
+        sumHtml += '<div><strong>Échantillons:</strong> ' + (s.n_samples !== undefined ? String(s.n_samples) : 'N/A') + '</div>';
+        sumHtml += '<div><strong>Nombre de classes:</strong> ' + (s.n_classes !== undefined ? String(s.n_classes) : 'N/A') + '</div>';
+        // class distribution
+        if (s.class_distribution && typeof s.class_distribution === 'object') {
+            sumHtml += '<div><strong>Distribution des classes:</strong><ul style="margin:6px 0 0 18px; padding:0;">';
+            Object.entries(s.class_distribution).forEach(([k,v]) => {
+                sumHtml += '<li style="list-style:disc; margin-left:8px;">' + escapeHtml(String(k)) + ': ' + escapeHtml(String(v)) + '</li>';
+            });
+            sumHtml += '</ul></div>';
+        }
+        sumHtml += '<div><strong>Accuracy (classification):</strong> ' + (s.classification_accuracy !== undefined && s.classification_accuracy !== null ? String(Number(s.classification_accuracy).toFixed(3)) : 'N/A') + '</div>';
+        sumHtml += '<div><strong>Régression:</strong> MSE=' + (s.regression_mse !== undefined && s.regression_mse !== null ? String(Number(s.regression_mse).toFixed(3)) : 'N/A') + ', R2=' + (s.regression_r2 !== undefined && s.regression_r2 !== null ? String(Number(s.regression_r2).toFixed(3)) : 'N/A') + ', MAE=' + (s.regression_mae !== undefined && s.regression_mae !== null ? String(Number(s.regression_mae).toFixed(3)) : 'N/A') + '</div>';
+        sumHtml += '<div><strong>Clustering:</strong> k=' + (s.chosen_k !== undefined && s.chosen_k !== null ? String(s.chosen_k) : 'N/A') + ', plot=' + (s.clustering_has_plot ? 'oui' : 'non') + '</div>';
+        sumHtml += '</div>';
+        summaryDiv.innerHTML = sumHtml;
+        mlPlots.appendChild(summaryDiv);
+
+        const entries = Object.entries(plotsMap);
+        if (entries.length === 0) {
+            const p = document.createElement('div'); p.textContent = 'Aucune visualisation disponible.'; mlPlots.appendChild(p); return;
+        }
+        entries.forEach(([k, rel]) => {
+            const fname = String(rel).split('/').pop();
+            if (!fname) return;
+            const ext = fname.split('.').pop().toLowerCase();
+            const wrapper = document.createElement('div');
+            wrapper.style.border = '1px solid #eee'; wrapper.style.padding = '8px'; wrapper.style.borderRadius = '6px';
+            const title = document.createElement('div'); title.style.fontWeight = '600'; title.style.marginBottom = '6px'; title.textContent = k + ' — ' + fname; wrapper.appendChild(title);
+            if (['png','jpg','jpeg','gif','svg'].includes(ext)) {
+                const img = document.createElement('img'); img.src = '/ml_outputs/' + encodeURIComponent(fname); img.style.maxWidth = '100%'; img.style.borderRadius = '4px'; img.alt = fname; wrapper.appendChild(img);
+            } else if (['txt','csv','json'].includes(ext)) {
+                fetch('/ml_outputs/' + encodeURIComponent(fname)).then(r => r.ok ? r.text() : Promise.reject('err')).then(txt => {
+                    const pre = document.createElement('pre'); pre.style.whiteSpace = 'pre-wrap'; pre.style.margin = '0'; pre.textContent = txt; wrapper.appendChild(pre);
+                }).catch(()=>{ const err = document.createElement('div'); err.textContent = 'Impossible de charger ' + fname; wrapper.appendChild(err); });
+            } else {
+                const a = document.createElement('a'); a.href = '/ml_outputs/' + encodeURIComponent(fname); a.textContent = 'Ouvrir ' + fname; a.target = '_blank'; wrapper.appendChild(a);
+            }
+            mlPlots.appendChild(wrapper);
+        });
+    }
+
+    mlClose.addEventListener('click', function(){ mlModalBackdrop.style.display = 'none'; mlPlots.innerHTML = ''; });
+
+    // --- Statistiques EDF modal handlers ---
+    btnStats.addEventListener('click', function(){
+        // Ouvrir le modal pour une statistique globale. Ne pas préremplir le champ par défaut,
+        // sauf si un film est actuellement affiché (optionnel pour l'utilisateur).
+        if (currentDisplayedMovie && (currentDisplayedMovie.release_year || currentDisplayedMovie.year)) {
+            // on propose la valeur du film affiché comme suggestion mais on ne l'impose pas
+            // (laisser l'utilisateur modifier le champ)
+            statsField.value = currentDisplayedMovie.release_year || currentDisplayedMovie.year;
+        } else {
+            statsField.value = '';
+        }
+        statsImg.style.display = 'none'; statsError.style.display = 'none'; statsLoading.style.display = 'block';
+        statsLoading.textContent = 'Entrez un champ (ex: release_year) puis cliquez sur Afficher.';
+        statsModalBackdrop.style.display = 'flex';
+    });
+
+    statsClose.addEventListener('click', function(){ statsModalBackdrop.style.display = 'none'; statsImg.style.display = 'none'; statsError.style.display = 'none'; });
+
+    statsShow.addEventListener('click', async function(){
+        const field = statsField.value.trim();
+        if (!field) { alert('Veuillez saisir le nom du champ (field) à analyser.'); return; }
+        const dist = statsDist.value || 'normal';
+        statsImg.style.display = 'none'; statsError.style.display = 'none'; statsLoading.style.display = 'block';
+        // build url
+        const url = '/api/stats/edf?field=' + encodeURIComponent(field) + '&dist=' + encodeURIComponent(dist) + '&fit=true';
+        // set image src (the browser will perform the request)
+        statsImg.src = url + '&_ts=' + Date.now();
+        // attempt to detect load/error
+        statsImg.onload = function(){ statsLoading.style.display = 'none'; statsError.style.display = 'none'; statsImg.style.display = 'block'; };
+        statsImg.onerror = async function(){
+            statsLoading.style.display = 'none'; statsImg.style.display = 'none';
+            // try to fetch json error for better message
+            try {
+                const resp = await fetch(url);
+                const ct = resp.headers.get('content-type') || '';
+                if (ct.includes('application/json')) {
+                    const j = await resp.json();
+                    statsError.textContent = j.error || JSON.stringify(j);
+                } else {
+                    statsError.textContent = 'Erreur lors du chargement du graphique (status ' + resp.status + ')';
+                }
+            } catch (e) {
+                statsError.textContent = 'Erreur réseau: ' + e.message;
+            }
+            statsError.style.display = 'block';
+        };
+    });
+
+    // init
+    init();
+</script>
+</body>
+</html>
